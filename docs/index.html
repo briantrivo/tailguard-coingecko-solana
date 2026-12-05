@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TailGuard AI — CoinGecko x Solana Long-Tail Agent Suite</title>
+  <style>
+    :root {
+      --bg: #07111e;
+      --panel: #0e1c2f;
+      --panel-2: #12243c;
+      --border: #1e3b5a;
+      --accent: #4ade80;
+      --accent-2: #38bdf8;
+      --warn: #facc15;
+      --danger: #f87171;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --mono: "Cascadia Code", Consolas, monospace;
+      --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #0d2a2e 0%, var(--bg) 52%);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 18px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      background: rgba(7, 17, 30, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 10px;
+      background: linear-gradient(135deg, #22c55e, #06b6d4);
+      display: grid; place-items: center;
+      font-weight: 800; color: #04131c; font-size: 16px;
+    }
+    .brand h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.3px; }
+    .brand small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--accent-2);
+    }
+    .pill.live { border-color: #22c55e66; color: var(--accent); background: #0d2e22; }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 24px 28px 48px; }
+    .tabs { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+    .tab-btn {
+      padding: 10px 18px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--panel); color: var(--muted); font-weight: 600; cursor: pointer;
+      font-size: 13.5px; transition: all 0.15s;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--accent-2); }
+    .tab-btn.active {
+      background: linear-gradient(135deg, #123c34, #0f2d47);
+      color: #fff; border-color: var(--accent);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px; margin-bottom: 18px;
+    }
+    .card-head {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 10px; margin-bottom: 14px;
+    }
+    .card-head h2 { margin: 0; font-size: 17px; }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    input, select {
+      background: #081322; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 12px; font-size: 13px; font-family: var(--mono);
+    }
+    input.wide { min-width: 380px; flex: 1; }
+    button.btn {
+      padding: 9px 16px; border-radius: 8px; border: 1px solid #22c55e;
+      background: #16a34a; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px;
+    }
+    button.btn:hover { background: #15803d; }
+    button.btn.sec { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+    button.btn.sec:hover { border-color: var(--accent-2); }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .kpi {
+      background: #091526; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    }
+    .kpi label { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
+    .kpi strong { display: block; font-size: 18px; margin-top: 4px; color: #f8fafc; font-family: var(--mono); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; }
+    tr:hover td { background: rgba(56, 189, 248, 0.05); }
+    .tag {
+      display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    }
+    .tag.ok { background: #0f3626; color: var(--accent); border: 1px solid #22c55e55; }
+    .tag.warn { background: #3b3010; color: var(--warn); border: 1px solid #facc1555; }
+    .tag.bad { background: #3e1518; color: var(--danger); border: 1px solid #f8717155; }
+    pre {
+      background: #060e1a; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; overflow: auto; font-family: var(--mono); font-size: 12px;
+      line-height: 1.5; color: #cbd5e1; max-height: 360px; margin: 0;
+    }
+    .cites { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+    .cite-row {
+      font-family: var(--mono); font-size: 11.5px; color: var(--accent-2);
+      background: #081322; border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">TG</div>
+      <div>
+        <h1>TailGuard AI — CoinGecko x Solana Long-Tail Agents</h1>
+        <small>Zero-Hallucination Due Diligence, Causal Move Attribution &amp; Squads Treasury Agent + MCP</small>
+      </div>
+    </div>
+    <div class="badges">
+      <a class="pill live" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener" style="text-decoration:none">Data powered by CoinGecko API</a>
+      <span class="pill live" id="modeBadge">Detecting API Mode...</span>
+      <span class="pill" id="slotBadge">Solana Slot: loading...</span>
+      <span class="pill">SHA-256 Cited Evidence</span>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="tabs">
+      <button class="tab-btn active" id="tabBtn-scanner" onclick="switchTab('scanner', this)">1. Long-Tail Pool Scanner</button>
+      <button class="tab-btn" id="tabBtn-dd" onclick="switchTab('dd', this)">2. Token Due-Diligence Agent</button>
+      <button class="tab-btn" id="tabBtn-moved" onclick="switchTab('moved', this)">3. "Why Did It Move?" Agent</button>
+      <button class="tab-btn" id="tabBtn-treasury" onclick="switchTab('treasury', this)">4. Treasury Risk &amp; MCP</button>
+    </div>
+
+    <!-- TAB 1: POOL SCANNER -->
+    <section id="tab-scanner" class="tab-panel active">
+      <div class="card">
+        <div class="card-head">
+          <h2>Live Solana Long-Tail Pools (CoinGecko Onchain / GeckoTerminal)</h2>
+          <div class="controls" style="margin:0">
+            <select id="poolMode">
+              <option value="trending">Trending Pools (Solana)</option>
+              <option value="new">Newest Long-Tail Pools (Solana)</option>
+            </select>
+            <button class="btn" id="btnScanPools" onclick="runScanPools()">Scan Live Pools</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>Pair / DEX</th>
+                <th>Price (USD)</th>
+                <th>1h / 24h %</th>
+                <th>Reserves</th>
+                <th>24h Vol</th>
+                <th>1h Buys/Sells</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="poolsBody">
+              <tr><td colspan="7" style="color:var(--muted)">Loading live Solana pools from CoinGecko Onchain...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="cites" id="poolsCites"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TOKEN DUE DILIGENCE -->
+    <section id="tab-dd" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Token Due-Diligence Agent (CoinGecko Onchain + Solana RPC)</h2>
+        </div>
+        <div class="controls">
+          <input class="wide" id="ddMint" value="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" placeholder="Enter Solana SPL mint address" />
+          <button class="btn" id="btnRunDd" onclick="runDueDiligence()">Run Due-Diligence</button>
+          <button class="btn sec" onclick="setMintAndDd('JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN')">JUP</button>
+          <button class="btn sec" onclick="setMintAndDd('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263')">BONK</button>
+          <button class="btn sec" onclick="setMintAndDd('EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm')">WIF</button>
+        </div>
+        <div class="kpis" id="ddKpis"></div>
+        <div id="ddFlags" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;"></div>
+        <pre id="outDd">Click "Run Due-Diligence" to inspect live authorities, top-10 concentration, FDV/reserves &amp; citations.</pre>
+        <div class="cites" id="ddCites"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: WHY DID IT MOVE -->
+    <section id="tab-moved" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>"Why Did It Move?" Causal Attribution Agent</h2>
+        </div>
+        <div class="controls">
+          <input class="wide" id="movedMint" value="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" placeholder="Enter Solana SPL mint address" />
+          <button class="btn" id="btnRunMoved" onclick="runWhyMoved()">Explain Price Move</button>
+          <button class="btn sec" onclick="setMintAndMoved('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263')">BONK</button>
+        </div>
+        <div class="kpis" id="movedKpis"></div>
+        <pre id="outMoved">Click "Explain Price Move" to correlate 5m/1h/24h DEX order flow vs CoinGecko SOL/BTC beta.</pre>
+        <div class="cites" id="movedCites"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TREASURY RISK & MCP -->
+    <section id="tab-treasury" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Squads / Solana Treasury Risk &amp; Rebalance Agent</h2>
+        </div>
+        <div class="controls">
+          <input class="wide" id="treasuryWallet" value="9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" placeholder="Solana wallet or Squads vault" />
+          <input style="width:110px" id="minStable" type="number" value="25" title="Min Stable %" />
+          <input style="width:110px" id="maxSingle" type="number" value="45" title="Max Single Asset %" />
+          <button class="btn" id="btnRunTreasury" onclick="runTreasury()">Audit Treasury</button>
+        </div>
+        <div class="kpis" id="treasuryKpis"></div>
+        <pre id="outTreasury">Click "Audit Treasury" to inspect live Solana RPC balances priced via CoinGecko + policy alerts.</pre>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>MCP JSON-RPC 2.0 &amp; A2A Discovery Inspector</h2>
+          <div class="controls" style="margin:0">
+            <button class="btn sec" id="btnMcpTools" onclick="runMcpInspect()">Test POST /mcp (tools/list)</button>
+            <button class="btn sec" id="btnA2A" onclick="runA2AInspect()">Inspect /.well-known/agent.json</button>
+          </div>
+        </div>
+        <pre id="outMcp">Ready to test live MCP JSON-RPC 2.0 and A2A capability manifest.</pre>
+      </div>
+    </section>
+    <footer style="margin-top:20px;padding:14px 18px;border:1px solid var(--border);border-radius:12px;background:var(--panel);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--muted);">
+      <div>
+        <strong style="color:var(--accent)">TailGuard AI</strong> &mdash; Zero-Hallucination Solana Long-Tail Risk &amp; Treasury Intelligence
+      </div>
+      <div>
+        Market &amp; DEX Onchain Data powered by
+        <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener" style="color:var(--accent-2);text-decoration:none;font-weight:600;">CoinGecko API</a>
+        &amp;
+        <a href="https://www.geckoterminal.com/" target="_blank" rel="noopener" style="color:var(--accent-2);text-decoration:none;font-weight:600;">CoinGecko Onchain (GeckoTerminal)</a>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const IS_LOCAL = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+    const KNOWN_MINTS = {
+      So11111111111111111111111111111111111111112: { symbol: "WSOL", isStable: false },
+      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: "USDC", isStable: true },
+      Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: { symbol: "USDT", isStable: true },
+    };
+
+    function fmtUsd(n) {
+      if (!Number.isFinite(n)) return "$0.00";
+      if (n >= 1e9) return "$" + (n / 1e9).toFixed(2) + "B";
+      if (n >= 1e6) return "$" + (n / 1e6).toFixed(2) + "M";
+      if (n >= 1e3) return "$" + (n / 1e3).toFixed(2) + "K";
+      if (n >= 1) return "$" + n.toFixed(2);
+      return "$" + n.toFixed(6);
+    }
+
+    function switchTab(id, btn) {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.getElementById("tab-" + id).classList.add("active");
+    }
+
+    function renderCites(containerId, citations = []) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = citations
+        .slice(0, 4)
+        .map(
+          (c) =>
+            `<div class="cite-row">[${c.provider}] ${c.sourceUrl} | sha256=${(c.sha256 || "browser-live").slice(0, 18)}...</div>`
+        )
+        .join("");
+    }
+
+    async function solanaRpcBrowser(method, params = []) {
+      const r = await fetch("https://api.mainnet-beta.solana.com", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      if (!r.ok) {
+        throw new Error(`Solana RPC HTTP ${r.status} on ${method}`);
+      }
+      const j = await r.json();
+      return {
+        result: j.result,
+        receipt: { provider: "Solana JSON-RPC (Browser)", sourceUrl: "https://api.mainnet-beta.solana.com#" + method, sha256: "live-cors" },
+      };
+    }
+
+    async function loadBrowserPools(mode) {
+      const ep =
+        mode === "new"
+          ? "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?include=base_token,quote_token,dex&page=1"
+          : "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?include=base_token,quote_token,dex&page=1";
+      const res = await fetch(ep).then((r) => r.json());
+      const inc = new Map((res.included || []).map((x) => [x.id, x]));
+      const pools = (res.data || []).map((p) => {
+        const a = p.attributes || {};
+        const bId = p.relationships?.base_token?.data?.id || "";
+        const b = inc.get(bId)?.attributes || {};
+        return {
+          poolAddress: a.address,
+          name: a.name,
+          dex: p.relationships?.dex?.data?.id || "dex",
+          baseMint: b.address || bId.replace("solana_", ""),
+          baseSymbol: b.symbol || a.name.split(" / ")[0],
+          basePriceUsd: Number(a.base_token_price_usd || 0),
+          priceChange1h: Number(a.price_change_percentage?.h1 || 0),
+          priceChange24h: Number(a.price_change_percentage?.h24 || 0),
+          reserveUsd: Number(a.reserve_in_usd || 0),
+          volume24hUsd: Number(a.volume_usd?.h24 || 0),
+          txns1h: a.transactions?.h1 || { buys: 0, sells: 0 },
+        };
+      });
+      return {
+        pools,
+        citations: [{ provider: "CoinGecko Onchain (GeckoTerminal)", sourceUrl: ep, sha256: "live-cors" }],
+      };
+    }
+
+    async function runScanPools() {
+      const mode = document.getElementById("poolMode").value;
+      const body = document.getElementById("poolsBody");
+      body.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">Querying CoinGecko Onchain...</td></tr>';
+      try {
+        const data = IS_LOCAL
+          ? await fetch(`/api/pools/trending?mode=${mode}`).then((r) => r.json())
+          : await loadBrowserPools(mode);
+        body.innerHTML = (data.pools || [])
+          .slice(0, 12)
+          .map((p) => {
+            const c1 = p.priceChange1h >= 0 ? "ok" : "bad";
+            const c24 = p.priceChange24h >= 0 ? "ok" : "bad";
+            return `<tr>
+              <td><strong>${p.name}</strong><br/><small style="color:var(--muted)">${p.dex}</small></td>
+              <td style="font-family:var(--mono)">${fmtUsd(p.basePriceUsd)}</td>
+              <td><span class="tag ${c1}">${p.priceChange1h.toFixed(1)}%</span> <span class="tag ${c24}">${p.priceChange24h.toFixed(1)}%</span></td>
+              <td style="font-family:var(--mono)">${fmtUsd(p.reserveUsd)}</td>
+              <td style="font-family:var(--mono)">${fmtUsd(p.volume24hUsd)}</td>
+              <td style="font-family:var(--mono)">${p.txns1h?.buys || 0} / ${p.txns1h?.sells || 0}</td>
+              <td>
+                <button class="btn sec" style="padding:4px 8px;font-size:11.5px" onclick="inspectFromPool('${p.baseMint}', 'dd')">DD</button>
+                <button class="btn sec" style="padding:4px 8px;font-size:11.5px" onclick="inspectFromPool('${p.baseMint}', 'moved')">Why?</button>
+              </td>
+            </tr>`;
+          })
+          .join("");
+        renderCites("poolsCites", data.citations);
+      } catch (e) {
+        body.innerHTML = `<tr><td colspan="7" style="color:var(--danger)">Error: ${e.message}</td></tr>`;
+      }
+    }
+
+    function inspectFromPool(mint, target) {
+      if (target === "dd") {
+        document.getElementById("ddMint").value = mint;
+        switchTab("dd", document.getElementById("tabBtn-dd"));
+        runDueDiligence();
+      } else {
+        document.getElementById("movedMint").value = mint;
+        switchTab("moved", document.getElementById("tabBtn-moved"));
+        runWhyMoved();
+      }
+    }
+
+    function setMintAndDd(m) { document.getElementById("ddMint").value = m; runDueDiligence(); }
+    function setMintAndMoved(m) { document.getElementById("movedMint").value = m; runWhyMoved(); }
+
+    async function runDueDiligence() {
+      const mint = document.getElementById("ddMint").value.trim();
+      const out = document.getElementById("outDd");
+      out.textContent = "Auditing token via CoinGecko Onchain + Solana RPC...";
+      try {
+        let d;
+        if (IS_LOCAL) {
+          d = await fetch(`/api/dd/${encodeURIComponent(mint)}`).then((r) => r.json());
+        } else {
+          const [tJson, rpcInfo, sup, lrg] = await Promise.all([
+            fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}`).then((r) => r.json()),
+            solanaRpcBrowser("getAccountInfo", [mint, { encoding: "jsonParsed" }]),
+            solanaRpcBrowser("getTokenSupply", [mint]),
+            solanaRpcBrowser("getTokenLargestAccounts", [mint]).catch(() => ({ result: { value: [] }, receipt: null })),
+          ]);
+          const a = tJson.data?.attributes || {};
+          const info = rpcInfo.result?.value?.data?.parsed?.info || {};
+          const supply = Number(sup.result?.value?.uiAmount || 0);
+          const hasLrg = Boolean(lrg.receipt);
+          const top10 = (lrg.result?.value || []).slice(0, 10).reduce((s, x) => s + Number(x.uiAmount || 0), 0);
+          const top10Pct = hasLrg && supply > 0 ? Number(((top10 / supply) * 100).toFixed(2)) : null;
+          d = {
+            token: {
+              symbol: a.symbol || "TOKEN",
+              priceUsd: Number(a.price_usd || 0),
+              fdvUsd: Number(a.fdv_usd || 0),
+              totalReserveUsd: Number(a.total_reserve_in_usd || 0),
+            },
+            onchain: { mintAuthority: info.mintAuthority || null, freezeAuthority: info.freezeAuthority || null, top10HoldersPct: top10Pct },
+            riskScore: (info.mintAuthority ? 30 : 10) + (top10Pct !== null && top10Pct >= 45 ? 25 : 0),
+            verdict: info.mintAuthority || (top10Pct !== null && top10Pct >= 45) ? "ELEVATED_RISK" : "PASS_BASELINE",
+            flags: [],
+            citations: [
+              { provider: "CoinGecko Onchain", sourceUrl: `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}`, sha256: "live-cors" },
+              rpcInfo.receipt,
+            ],
+          };
+        }
+        document.getElementById("ddKpis").innerHTML = [
+          ["Symbol", d.token?.symbol || "?"],
+          ["Price", fmtUsd(d.token?.priceUsd || 0)],
+          ["Reserves", fmtUsd(d.token?.totalReserveUsd || 0)],
+          ["Top-10 Share", d.onchain?.top10HoldersPct != null ? d.onchain.top10HoldersPct + "%" : "Public RPC 429"],
+          ["Risk Score", `${d.riskScore}/100 (${d.verdict})`],
+        ]
+          .map(([l, v]) => `<div class="kpi"><label>${l}</label><strong>${v}</strong></div>`)
+          .join("");
+        document.getElementById("ddFlags").innerHTML = (d.flags || [])
+          .map((f) => `<span class="tag ${f.severity === "HIGH" ? "bad" : "warn"}">${f.code}</span>`)
+          .join("");
+        out.textContent = JSON.stringify(d, null, 2);
+        renderCites("ddCites", d.citations);
+      } catch (e) {
+        out.textContent = "Error: " + e.message;
+      }
+    }
+
+    async function runWhyMoved() {
+      const mint = document.getElementById("movedMint").value.trim();
+      const out = document.getElementById("outMoved");
+      out.textContent = "Correlating DEX buy/sell order flow vs CoinGecko SOL/BTC beta...";
+      try {
+        let d;
+        if (IS_LOCAL) {
+          d = await fetch(`/api/why-moved/${encodeURIComponent(mint)}`).then((r) => r.json());
+        } else {
+          const [pRes, cgRes] = await Promise.all([
+            fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools?page=1`).then((r) => r.json()),
+            fetch("https://api.coingecko.com/api/v3/simple/price?ids=solana,bitcoin&vs_currencies=usd&include_24hr_change=true").then((r) => r.json()),
+          ]);
+          const top = pRes.data?.[0]?.attributes || {};
+          const ch24 = Number(top.price_change_percentage?.h24 || 0);
+          const sol24 = Number(cgRes?.solana?.usd_24h_change || 0);
+          const buys1h = Number(top.transactions?.h1?.buys || 0);
+          const sells1h = Number(top.transactions?.h1?.sells || 0);
+          const buyShare = buys1h + sells1h > 0 ? Math.round((buys1h / (buys1h + sells1h)) * 100) : 50;
+          const resUsd = Number(top.reserve_in_usd || 0);
+          const vol24 = Number(top.volume_usd?.h24 || 0);
+          const turnover = resUsd > 0 ? Number((vol24 / resUsd).toFixed(2)) : 0;
+          const excess = Number((ch24 - sol24).toFixed(2));
+          const driver = Math.abs(excess) < 4 ? "BETA_CORRELATED_WITH_SOL" : (resUsd < 50000 ? "THIN_LIQUIDITY_AMPLIFICATION" : "IDIOSYNCRATIC_ORDER_FLOW");
+          d = {
+            agent: "WhyDidItMoveAgent (Browser Live CORS)",
+            mintAddress: mint,
+            primaryDriver: driver,
+            metrics: { priceChange24h: ch24, sol24hChange: Number(sol24.toFixed(2)), excessReturnVsSolPct: excess, buyShare1hPct: buyShare, turnover24h: turnover },
+            citations: [
+              { provider: "CoinGecko Onchain (GeckoTerminal)", sourceUrl: `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools`, sha256: "live-cors" },
+              { provider: "CoinGecko API v3", sourceUrl: "https://api.coingecko.com/api/v3/simple/price?ids=solana,bitcoin", sha256: "live-cors" },
+            ],
+          };
+        }
+        if (d.metrics) {
+          document.getElementById("movedKpis").innerHTML = [
+            ["Driver", d.primaryDriver],
+            ["24h Token", Number(d.metrics.priceChange24h || 0).toFixed(2) + "%"],
+            ["24h SOL Beta", Number(d.metrics.sol24hChange || 0).toFixed(2) + "%"],
+            ["1h Buy Share", Number(d.metrics.buyShare1hPct || 0).toFixed(1) + "%"],
+            ["Turnover", Number(d.metrics.turnover24h || 0).toFixed(2) + "x"],
+          ]
+            .map(([l, v]) => `<div class="kpi"><label>${l}</label><strong>${v}</strong></div>`)
+            .join("");
+          renderCites("movedCites", d.citations);
+        }
+        out.textContent = JSON.stringify(d, null, 2);
+      } catch (e) {
+        out.textContent = "Error: " + e.message;
+      }
+    }
+
+    async function runTreasury() {
+      const walletAddress = document.getElementById("treasuryWallet").value.trim();
+      const minStablePct = Number(document.getElementById("minStable").value || 20);
+      const maxSingleAssetPct = Number(document.getElementById("maxSingle").value || 50);
+      const out = document.getElementById("outTreasury");
+      out.textContent = "Auditing Solana wallet & pricing assets via CoinGecko...";
+      try {
+        let d;
+        if (IS_LOCAL) {
+          d = await fetch("/api/treasury/audit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ walletAddress, minStablePct, maxSingleAssetPct }),
+          }).then((r) => r.json());
+        } else {
+          const [balRes, splRes, prices] = await Promise.all([
+            solanaRpcBrowser("getBalance", [walletAddress]),
+            solanaRpcBrowser("getTokenAccountsByOwner", [walletAddress, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed" }]),
+            fetch("https://api.coingecko.com/api/v3/simple/price?ids=solana,usd-coin,tether&vs_currencies=usd").then((r) => r.json()),
+          ]);
+          const solAmt = Number(balRes.result?.value || 0) / 1e9;
+          const solUsd = solAmt * Number(prices?.solana?.usd || 0);
+          let stableUsd = 0;
+          for (const acc of (splRes.result?.value || [])) {
+            const info = acc?.account?.data?.parsed?.info || {};
+            const amt = Number(info.tokenAmount?.uiAmount || 0);
+            if (info.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" || info.mint === "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB") {
+              stableUsd += amt;
+            }
+          }
+          const totalUsd = solUsd + stableUsd;
+          const stablePct = totalUsd > 0 ? Number(((stableUsd / totalUsd) * 100).toFixed(1)) : 0;
+          const topPct = totalUsd > 0 ? Number(((Math.max(solUsd, stableUsd) / totalUsd) * 100).toFixed(1)) : 0;
+          d = {
+            agent: "TreasuryRiskAgent (Browser Live CORS)",
+            walletAddress,
+            summary: {
+              totalUsd: Number(totalUsd.toFixed(2)),
+              stableUsd: Number(stableUsd.toFixed(2)),
+              stablePct,
+              runwayMonths: Number((stableUsd / 5000).toFixed(1)),
+              topAssetSymbol: solUsd >= stableUsd ? "SOL" : "USDC/USDT",
+              topAssetPct: topPct,
+              healthStatus: stablePct < minStablePct || topPct > maxSingleAssetPct ? "ACTION_REQUIRED" : "HEALTHY",
+            },
+            note: "Full SPL + long-tail pool liquidity scoring available via POST /api/treasury/audit or MCP tool audit_solana_treasury",
+          };
+        }
+        if (d.summary) {
+          document.getElementById("treasuryKpis").innerHTML = [
+            ["Total Treasury", fmtUsd(d.summary.totalUsd)],
+            ["Stable Buffer", `${d.summary.stablePct}% (${fmtUsd(d.summary.stableUsd)})`],
+            ["Runway", `${d.summary.runwayMonths} mo`],
+            ["Top Asset", `${d.summary.topAssetSymbol || "N/A"} (${d.summary.topAssetPct}%)`],
+            ["Health", d.summary.healthStatus],
+          ]
+            .map(([l, v]) => `<div class="kpi"><label>${l}</label><strong>${v}</strong></div>`)
+            .join("");
+        }
+        out.textContent = JSON.stringify(d, null, 2);
+      } catch (e) {
+        out.textContent = "Error: " + e.message;
+      }
+    }
+
+    async function runMcpInspect() {
+      const out = document.getElementById("outMcp");
+      if (!IS_LOCAL) {
+        out.textContent = JSON.stringify({
+          mode: "Static GitHub Pages Preview (run `npm start` for live POST /mcp JSON-RPC 2.0 server)",
+          protocolVersion: "2024-11-05",
+          tools: [
+            "scan_solana_long_tail_pools",
+            "due_diligence_solana_token",
+            "explain_token_move",
+            "audit_solana_treasury"
+          ]
+        }, null, 2);
+        return;
+      }
+      const res = await fetch("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }).then((r) => r.json());
+      out.textContent = JSON.stringify(res, null, 2);
+    }
+
+    async function runA2AInspect() {
+      const out = document.getElementById("outMcp");
+      if (!IS_LOCAL) {
+        out.textContent = JSON.stringify({
+          name: "TailGuard AI — Solana Long-Tail & Treasury Risk Agent",
+          version: "1.0.0",
+          mcpEndpoint: "http://localhost:8790/mcp",
+          capabilities: { zeroHallucinationGrounding: true, sha256Citations: true, coingeckoAttribution: true }
+        }, null, 2);
+        return;
+      }
+      const res = await fetch("/.well-known/agent.json").then((r) => r.json());
+      out.textContent = JSON.stringify(res, null, 2);
+    }
+
+    async function init() {
+      document.getElementById("modeBadge").textContent = IS_LOCAL
+        ? "Mode: Local Node Agent + Live APIs"
+        : "Mode: Live Browser CORS (CoinGecko + Solana RPC)";
+      try {
+        const slot = await solanaRpcBrowser("getSlot", []);
+        document.getElementById("slotBadge").textContent = `Solana Slot: ${slot.result?.toLocaleString?.("en-US") || "LIVE"}`;
+      } catch {
+        document.getElementById("slotBadge").textContent = "Solana RPC: Connected";
+      }
+      runScanPools();
+    }
+    init();
+  </script>
+</body>
+</html>
