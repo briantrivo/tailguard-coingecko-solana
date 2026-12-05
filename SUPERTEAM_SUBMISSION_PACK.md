@@ -5,7 +5,7 @@
 - **Tagline / One-liner:** Zero-hallucination AI Agent Suite & MCP Server fusing CoinGecko Onchain + CoinGecko API v3 with live Solana Mainnet-Beta JSON-RPC for long-tail token due diligence, causal price-move attribution, and Squads treasury risk management.
 - **GitHub Repository:** `https://github.com/briantrivo/tailguard-coingecko-solana`
 - **Live Application / Demo URL:** `https://briantrivo.github.io/tailguard-coingecko-solana/`
-- **Demo Video (< 3 min):** Upload `demo/tailguard_ai_demo_1080p.mp4` to YouTube (`Unlisted` or `Public`) and paste the URL in the submission form.
+- **Demo Video (< 3 min):** `https://youtu.be/yVyNeQXp9tQ` (1:14 1080p narrated live demo, Public)
 
 ## Suggested Submission Narrative (Copy-Paste)
 

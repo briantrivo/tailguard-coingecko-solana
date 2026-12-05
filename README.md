@@ -5,8 +5,11 @@
 **Data powered by [CoinGecko API](https://www.coingecko.com/en/api) & CoinGecko Onchain (GeckoTerminal).**
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-22c55e?style=for-the-badge)](https://briantrivo.github.io/tailguard-coingecko-solana/)
+[![Demo Video](https://img.shields.io/badge/Demo_Video-YouTube_1080p-ef4444?style=for-the-badge)](https://youtu.be/yVyNeQXp9tQ)
 [![Tests](https://img.shields.io/badge/Node_Tests-10%2F10_PASS-38bdf8?style=for-the-badge)](#verification--testing)
 [![MCP](https://img.shields.io/badge/Protocol-MCP_2024--11--05_%2B_A2A-818cf8?style=for-the-badge)](#mcp--a2a-integration)
+
+- **Watch 1080p Narrated Demo (1:14):** [https://youtu.be/yVyNeQXp9tQ](https://youtu.be/yVyNeQXp9tQ)
 
 ---
 
