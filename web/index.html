@@ -288,25 +288,131 @@
         .slice(0, 4)
         .map(
           (c) =>
-            `<div class="cite-row">[${c.provider}] ${c.sourceUrl} | sha256=${(c.sha256 || "browser-live").slice(0, 18)}...</div>`
+            `<div class="cite-row">[${c.provider}] ${c.sourceUrl} | sha256=${(c.sha256 || "unavailable").slice(0, 18)}...</div>`
         )
         .join("");
     }
 
-    async function solanaRpcBrowser(method, params = []) {
-      const r = await fetch("https://api.mainnet-beta.solana.com", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      });
-      if (!r.ok) {
-        throw new Error(`Solana RPC HTTP ${r.status} on ${method}`);
+    // Real SHA-256 citation receipts, computed in-browser over the exact
+    // JSON payload that produced the numbers (same scheme as the server).
+    // WebCrypto requires a secure context (https/localhost); on plain-http
+    // previews a compact pure-JS SHA-256 produces the identical digest.
+    async function sha256Hex(payload) {
+      const text = JSON.stringify(payload);
+      if (crypto?.subtle?.digest) {
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
       }
-      const j = await r.json();
-      return {
-        result: j.result,
-        receipt: { provider: "Solana JSON-RPC (Browser)", sourceUrl: "https://api.mainnet-beta.solana.com#" + method, sha256: "live-cors" },
-      };
+      return sha256Sync(text);
+    }
+
+    function sha256Sync(ascii) {
+      const bytes = new TextEncoder().encode(ascii);
+      const K = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+      ];
+      let H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+      const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+      const msg = [...bytes];
+      const bitLen = bytes.length * 8;
+      msg.push(0x80);
+      while (msg.length % 64 !== 56) msg.push(0);
+      msg.push(0, 0, 0, 0, (bitLen >>> 24) & 0xff, (bitLen >>> 16) & 0xff, (bitLen >>> 8) & 0xff, bitLen & 0xff);
+      const w = new Array(64);
+      for (let block = 0; block < msg.length; block += 64) {
+        for (let t = 0; t < 16; t++) {
+          w[t] = (msg[block + t * 4] << 24) | (msg[block + t * 4 + 1] << 16) | (msg[block + t * 4 + 2] << 8) | msg[block + t * 4 + 3];
+        }
+        for (let t = 16; t < 64; t++) {
+          const s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+          const s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+          w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let t = 0; t < 64; t++) {
+          const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+          const ch = (e & f) ^ (~e & g);
+          const t1 = (h + S1 + ch + K[t] + w[t]) | 0;
+          const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+          const maj = (a & b) ^ (a & c) ^ (b & c);
+          const t2 = (S0 + maj) | 0;
+          h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+        }
+        H = H.map((v, i) => (v + [a, b, c, d, e, f, g, h][i]) | 0);
+      }
+      return H.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
+    }
+
+    async function makeReceipt(provider, sourceUrl, payload) {
+      return { provider, sourceUrl, fetchedAt: new Date().toISOString(), sha256: await sha256Hex(payload) };
+    }
+
+    async function fetchJsonRetry(url, options = {}, retries = 2) {
+      let lastErr;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const r = await fetch(url, options);
+          if ((r.status === 429 || r.status >= 502) && attempt < retries) {
+            await new Promise((res) => setTimeout(res, 1200 * (attempt + 1)));
+            continue;
+          }
+          if (!r.ok) throw new Error(`HTTP ${r.status} from ${url}`);
+          return await r.json();
+        } catch (err) {
+          lastErr = err;
+          if (attempt < retries) await new Promise((res) => setTimeout(res, 600 * (attempt + 1)));
+        }
+      }
+      throw lastErr;
+    }
+
+    const RPC_ENDPOINTS = [
+      "https://api.mainnet-beta.solana.com",
+      "https://solana-rpc.publicnode.com",
+      "https://solana.api.onfinality.io/public",
+    ];
+    let rpcIndex = 0;
+
+    async function solanaRpcBrowser(method, params = []) {
+      let lastErr;
+      // Two passes: public endpoints rate-limit getTokenLargestAccounts
+      // heavily; a pause + second pass materially raises the success rate.
+      for (let pass = 0; pass < 2; pass++) {
+        if (pass > 0) await new Promise((res) => setTimeout(res, 2500));
+        for (let round = 0; round < RPC_ENDPOINTS.length; round++) {
+        const endpoint = RPC_ENDPOINTS[(rpcIndex + round) % RPC_ENDPOINTS.length];
+        try {
+          const r = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          });
+          if (r.status === 429 || r.status >= 502) {
+            lastErr = new Error(`Solana RPC HTTP ${r.status} on ${method}`);
+            await new Promise((res) => setTimeout(res, 500 * (round + 1)));
+            continue;
+          }
+          if (!r.ok) throw new Error(`Solana RPC HTTP ${r.status} on ${method}`);
+          const j = await r.json();
+          if (j.error) throw new Error(`Solana RPC ${method} error: ${j.error.message || ""}`);
+          rpcIndex = (rpcIndex + round) % RPC_ENDPOINTS.length;
+          return {
+            result: j.result,
+            receipt: await makeReceipt("Solana JSON-RPC (Browser)", endpoint + "#" + method, j.result),
+          };
+        } catch (err) {
+          lastErr = err;
+        }
+        }
+      }
+      throw lastErr || new Error(`Solana RPC ${method} failed on all endpoints`);
     }
 
     async function loadBrowserPools(mode) {
@@ -314,7 +420,7 @@
         mode === "new"
           ? "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?include=base_token,quote_token,dex&page=1"
           : "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?include=base_token,quote_token,dex&page=1";
-      const res = await fetch(ep).then((r) => r.json());
+      const res = await fetchJsonRetry(ep);
       const inc = new Map((res.included || []).map((x) => [x.id, x]));
       const pools = (res.data || []).map((p) => {
         const a = p.attributes || {};
@@ -336,7 +442,7 @@
       });
       return {
         pools,
-        citations: [{ provider: "CoinGecko Onchain (GeckoTerminal)", sourceUrl: ep, sha256: "live-cors" }],
+        citations: [await makeReceipt("CoinGecko Onchain (GeckoTerminal)", ep, res)],
       };
     }
 
@@ -397,8 +503,9 @@
         if (IS_LOCAL) {
           d = await fetch(`/api/dd/${encodeURIComponent(mint)}`).then((r) => r.json());
         } else {
+          const tokenUrl = `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}?include=top_pools`;
           const [tJson, rpcInfo, sup, lrg] = await Promise.all([
-            fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}`).then((r) => r.json()),
+            fetchJsonRetry(tokenUrl),
             solanaRpcBrowser("getAccountInfo", [mint, { encoding: "jsonParsed" }]),
             solanaRpcBrowser("getTokenSupply", [mint]),
             solanaRpcBrowser("getTokenLargestAccounts", [mint]).catch(() => ({ result: { value: [] }, receipt: null })),
@@ -407,36 +514,96 @@
           const info = rpcInfo.result?.value?.data?.parsed?.info || {};
           const supply = Number(sup.result?.value?.uiAmount || 0);
           const hasLrg = Boolean(lrg.receipt);
-          const top10 = (lrg.result?.value || []).slice(0, 10).reduce((s, x) => s + Number(x.uiAmount || 0), 0);
+          const largest = (lrg.result?.value || []).slice(0, 10);
+          const top10 = largest.reduce((s, x) => s + Number(x.uiAmount || 0), 0);
+          const top1Pct = hasLrg && supply > 0 ? Number(((Number(largest[0]?.uiAmount || 0) / supply) * 100).toFixed(2)) : null;
           const top10Pct = hasLrg && supply > 0 ? Number(((top10 / supply) * 100).toFixed(2)) : null;
+          const priceUsd = Number(a.price_usd || 0);
+          const fdvUsd = Number(a.fdv_usd || 0);
+          const totalReserveUsd = Number(a.total_reserve_in_usd || 0);
+          const embeddedPools = (tJson.included || []).filter((x) => x?.type === "pool");
+          const leadPoolAttrs = embeddedPools[0]?.attributes || {};
+          const change24h = Number(leadPoolAttrs.price_change_percentage?.h24 || 0);
+          const liquidityToFdv = fdvUsd > 0 ? totalReserveUsd / fdvUsd : 0;
+
+          // Same deterministic risk model as the Node server (src/agents.mjs):
+          // base 10, mint +28, freeze +18, top10>=45% +22, >=25% +10,
+          // reserves/FDV <2% +18, reserves <$10K +15, |24h|>=40% +12.
+          let riskScore = 10;
+          const flags = [];
+          if (info.mintAuthority) {
+            riskScore += 28;
+            flags.push({ code: "ACTIVE_MINT_AUTHORITY", severity: "HIGH", detail: `Mint authority is active (${info.mintAuthority}); new tokens can still be minted.` });
+          }
+          if (info.freezeAuthority) {
+            riskScore += 18;
+            flags.push({ code: "ACTIVE_FREEZE_AUTHORITY", severity: "MEDIUM", detail: `Freeze authority is active (${info.freezeAuthority}); holder accounts can be frozen.` });
+          }
+          if (top10Pct !== null && top10Pct >= 45) {
+            riskScore += 22;
+            flags.push({ code: "HIGH_HOLDER_CONCENTRATION", severity: "HIGH", detail: `Top-10 accounts hold ${top10Pct}% of supply (Top-1 holds ${top1Pct}%). Upper bound: includes pool vaults and exchange wallets.` });
+          } else if (top10Pct !== null && top10Pct >= 25) {
+            riskScore += 10;
+            flags.push({ code: "MODERATE_HOLDER_CONCENTRATION", severity: "MEDIUM", detail: `Top-10 accounts hold ${top10Pct}% of total supply. Upper bound: includes pool vaults and exchange wallets.` });
+          } else if (top10Pct === null) {
+            flags.push({ code: "PUBLIC_RPC_HOLDERS_RATE_LIMITED", severity: "INFO", detail: "Holder concentration unavailable this run: getTokenLargestAccounts was rate-limited on all public RPC endpoints. Run the local server with COINGECKO_API_KEY for CoinGecko top_holders fallback." });
+          }
+          if (fdvUsd > 0 && liquidityToFdv < 0.02) {
+            riskScore += 18;
+            flags.push({ code: "THIN_LIQUIDITY_TO_FDV", severity: "HIGH", detail: `Total pool reserve (${fmtUsd(totalReserveUsd)}) is ${(liquidityToFdv * 100).toFixed(2)}% of FDV (${fmtUsd(fdvUsd)}).` });
+          }
+          if (Math.abs(change24h) >= 40) {
+            riskScore += 12;
+            flags.push({ code: "EXTREME_24H_VOLATILITY", severity: "MEDIUM", detail: `Top pool 24h price change is ${change24h.toFixed(2)}%.` });
+          }
+          if (embeddedPools.length === 0 || totalReserveUsd < 10000) {
+            riskScore += 15;
+            flags.push({ code: "MICRO_LIQUIDITY", severity: "HIGH", detail: `Low observed DEX liquidity (${fmtUsd(totalReserveUsd)} across ${embeddedPools.length} pools).` });
+          }
+          riskScore = Math.min(100, riskScore);
+          const verdict = riskScore >= 70 ? "CRITICAL_RISK" : riskScore >= 40 ? "ELEVATED_RISK" : "PASS_BASELINE";
+
           d = {
+            agent: "TokenDueDiligenceAgent (Browser Live)",
+            mintAddress: mint,
             token: {
+              name: a.name || a.symbol || "TOKEN",
               symbol: a.symbol || "TOKEN",
-              priceUsd: Number(a.price_usd || 0),
-              fdvUsd: Number(a.fdv_usd || 0),
-              totalReserveUsd: Number(a.total_reserve_in_usd || 0),
+              priceUsd,
+              fdvUsd,
+              totalReserveUsd,
+              volume24hUsd: Number(a.volume_usd?.h24 || 0),
+              liquidityToFdvPct: Number((liquidityToFdv * 100).toFixed(2)),
             },
-            onchain: { mintAuthority: info.mintAuthority || null, freezeAuthority: info.freezeAuthority || null, top10HoldersPct: top10Pct },
-            riskScore: (info.mintAuthority ? 30 : 10) + (top10Pct !== null && top10Pct >= 45 ? 25 : 0),
-            verdict: info.mintAuthority || (top10Pct !== null && top10Pct >= 45) ? "ELEVATED_RISK" : "PASS_BASELINE",
-            flags: [],
+            onchain: {
+              mintAuthority: info.mintAuthority || null,
+              freezeAuthority: info.freezeAuthority || null,
+              top1HolderPct: top1Pct,
+              top10HoldersPct: top10Pct,
+              holderDataSource: top10Pct !== null ? "solana_rpc_largest_accounts" : null,
+            },
+            riskScore,
+            verdict,
+            flags,
             citations: [
-              { provider: "CoinGecko Onchain", sourceUrl: `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}`, sha256: "live-cors" },
+              await makeReceipt("CoinGecko Onchain (GeckoTerminal)", tokenUrl, tJson),
               rpcInfo.receipt,
-            ],
+              sup.receipt,
+              lrg.receipt,
+            ].filter(Boolean),
           };
         }
         document.getElementById("ddKpis").innerHTML = [
           ["Symbol", d.token?.symbol || "?"],
           ["Price", fmtUsd(d.token?.priceUsd || 0)],
           ["Reserves", fmtUsd(d.token?.totalReserveUsd || 0)],
-          ["Top-10 Share", d.onchain?.top10HoldersPct != null ? d.onchain.top10HoldersPct + "%" : "Public RPC 429"],
+          ["Top-10 Share", d.onchain?.top10HoldersPct != null ? d.onchain.top10HoldersPct + "%" : "Unavailable (RPC 429)"],
           ["Risk Score", `${d.riskScore}/100 (${d.verdict})`],
         ]
           .map(([l, v]) => `<div class="kpi"><label>${l}</label><strong>${v}</strong></div>`)
           .join("");
         document.getElementById("ddFlags").innerHTML = (d.flags || [])
-          .map((f) => `<span class="tag ${f.severity === "HIGH" ? "bad" : "warn"}">${f.code}</span>`)
+          .map((f) => `<span class="tag ${f.severity === "HIGH" ? "bad" : f.severity === "INFO" ? "ok" : "warn"}">${f.code}</span>`)
           .join("");
         out.textContent = JSON.stringify(d, null, 2);
         renderCites("ddCites", d.citations);
@@ -454,9 +621,11 @@
         if (IS_LOCAL) {
           d = await fetch(`/api/why-moved/${encodeURIComponent(mint)}`).then((r) => r.json());
         } else {
+          const poolsUrl = `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools?page=1`;
+          const priceUrl = "https://api.coingecko.com/api/v3/simple/price?ids=solana,bitcoin&vs_currencies=usd&include_24hr_change=true";
           const [pRes, cgRes] = await Promise.all([
-            fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools?page=1`).then((r) => r.json()),
-            fetch("https://api.coingecko.com/api/v3/simple/price?ids=solana,bitcoin&vs_currencies=usd&include_24hr_change=true").then((r) => r.json()),
+            fetchJsonRetry(poolsUrl),
+            fetchJsonRetry(priceUrl),
           ]);
           const top = pRes.data?.[0]?.attributes || {};
           const ch24 = Number(top.price_change_percentage?.h24 || 0);
@@ -475,8 +644,8 @@
             primaryDriver: driver,
             metrics: { priceChange24h: ch24, sol24hChange: Number(sol24.toFixed(2)), excessReturnVsSolPct: excess, buyShare1hPct: buyShare, turnover24h: turnover },
             citations: [
-              { provider: "CoinGecko Onchain (GeckoTerminal)", sourceUrl: `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools`, sha256: "live-cors" },
-              { provider: "CoinGecko API v3", sourceUrl: "https://api.coingecko.com/api/v3/simple/price?ids=solana,bitcoin", sha256: "live-cors" },
+              await makeReceipt("CoinGecko Onchain (GeckoTerminal)", poolsUrl, pRes),
+              await makeReceipt("CoinGecko API v3", priceUrl, cgRes),
             ],
           };
         }
@@ -513,10 +682,11 @@
             body: JSON.stringify({ walletAddress, minStablePct, maxSingleAssetPct }),
           }).then((r) => r.json());
         } else {
+          const priceUrl = "https://api.coingecko.com/api/v3/simple/price?ids=solana,usd-coin,tether&vs_currencies=usd";
           const [balRes, splRes, prices] = await Promise.all([
             solanaRpcBrowser("getBalance", [walletAddress]),
             solanaRpcBrowser("getTokenAccountsByOwner", [walletAddress, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed" }]),
-            fetch("https://api.coingecko.com/api/v3/simple/price?ids=solana,usd-coin,tether&vs_currencies=usd").then((r) => r.json()),
+            fetchJsonRetry(priceUrl),
           ]);
           const solAmt = Number(balRes.result?.value || 0) / 1e9;
           const solUsd = solAmt * Number(prices?.solana?.usd || 0);
@@ -543,12 +713,13 @@
               topAssetPct: topPct,
               healthStatus: stablePct < minStablePct || topPct > maxSingleAssetPct ? "ACTION_REQUIRED" : "HEALTHY",
             },
-            note: "Full SPL + long-tail pool liquidity scoring available via POST /api/treasury/audit or MCP tool audit_solana_treasury",
+            note: "Browser mode values native SOL + stablecoins only (subtotal). Full SPL + long-tail pool liquidity scoring available via POST /api/treasury/audit or MCP tool audit_solana_treasury",
+            citations: [balRes.receipt, splRes.receipt, await makeReceipt("CoinGecko API v3", priceUrl, prices)].filter(Boolean),
           };
         }
         if (d.summary) {
           document.getElementById("treasuryKpis").innerHTML = [
-            ["Total Treasury", fmtUsd(d.summary.totalUsd)],
+            [IS_LOCAL ? "Total Treasury" : "SOL + Stablecoin Subtotal", fmtUsd(d.summary.totalUsd)],
             ["Stable Buffer", `${d.summary.stablePct}% (${fmtUsd(d.summary.stableUsd)})`],
             ["Runway", `${d.summary.runwayMonths} mo`],
             ["Top Asset", `${d.summary.topAssetSymbol || "N/A"} (${d.summary.topAssetPct}%)`],

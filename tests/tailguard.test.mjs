@@ -325,3 +325,133 @@ test("10. CoinGeckoClient respects optional API key headers (demo & pro)", async
   await coingecko.getMajorPrices(["solana"]);
   assert.equal(seenHeaders["x-cg-demo-api-key"], "CG-TEST-KEY");
 });
+
+test("11. Pro/Analyst key routes onchain calls via pro-api CoinGecko with pro header", async () => {
+  const seen = [];
+  const spyFetch = async (url, opts = {}) => {
+    seen.push({ url: String(url), headers: opts.headers || {} });
+    return new Response(JSON.stringify({ data: [], included: [] }), { status: 200 });
+  };
+  const { coingecko } = createApp({ fetchImpl: spyFetch, apiKey: "CG-PRO-TEST", usePro: true });
+  const res = await coingecko.getSolanaTrendingPools(1);
+  assert.ok(seen[0].url.startsWith("https://pro-api.coingecko.com/api/v3/onchain/networks/solana/trending_pools"));
+  assert.equal(seen[0].headers["x-cg-pro-api-key"], "CG-PRO-TEST");
+  assert.equal(res.receipt.provider, "CoinGecko API — Onchain");
+  assert.equal(res.receipt.sha256.length, 64);
+});
+
+test("12. Due-Diligence falls back to CoinGecko top_holders when all RPC endpoints 429", async () => {
+  const mockFetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes("pro-api.coingecko.com") && u.includes("/top_holders")) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            attributes: {
+              holders: [
+                { rank: 1, percentage: "20.5" },
+                { rank: 2, percentage: "15.0" },
+                { rank: 3, percentage: "12.5" },
+                { rank: 4, percentage: "2.0" },
+              ],
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("pro-api.coingecko.com") && u.includes("/tokens/") && u.includes("/pools")) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "solana_pool1",
+              attributes: {
+                address: "Pool1111111111111111111111111111111111111111",
+                name: "ALPHA / SOL",
+                base_token_price_usd: "0.042",
+                fdv_usd: "4200000",
+                reserve_in_usd: "180000",
+                volume_usd: { h24: "420000" },
+                price_change_percentage: { h24: "5.0" },
+                transactions: { h1: { buys: 10, sells: 5 }, h24: { buys: 100, sells: 50 } },
+              },
+              relationships: {
+                base_token: { data: { id: `solana_${VALID_MINT}` } },
+                dex: { data: { id: "raydium" } },
+              },
+            },
+          ],
+          included: [{ id: `solana_${VALID_MINT}`, attributes: { address: VALID_MINT, symbol: "ALPHA" } }],
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("pro-api.coingecko.com") && u.includes("/tokens/")) {
+      return new Response(
+        JSON.stringify({
+          data: { attributes: { name: "Alpha LongTail", symbol: "ALPHA", price_usd: "0.042", fdv_usd: "4200000", total_reserve_in_usd: "180000", volume_usd: { h24: "420000" } } },
+        }),
+        { status: 200 }
+      );
+    }
+    // Solana JSON-RPC on any endpoint
+    const body = JSON.parse(opts.body || "{}");
+    if (body.method === "getTokenLargestAccounts") {
+      return new Response("Too Many Requests", { status: 429 });
+    }
+    if (body.method === "getAccountInfo") {
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: { owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", data: { parsed: { info: { decimals: 6, isInitialized: true, mintAuthority: null, freezeAuthority: null } } } } } }),
+        { status: 200 }
+      );
+    }
+    if (body.method === "getTokenSupply") {
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: { uiAmount: 1000000, decimals: 6 } } }), { status: 200 });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+  const { agents } = createApp({ fetchImpl: mockFetch, apiKey: "CG-PRO-TEST", usePro: true });
+  const dd = await agents.runTokenDueDiligence(VALID_MINT);
+  assert.equal(dd.onchain.top10HoldersPct, 50);
+  assert.equal(dd.onchain.top1HolderPct, 20.5);
+  assert.equal(dd.onchain.holderDataSource, "coingecko_onchain_top_holders");
+  const codes = dd.flags.map((f) => f.code);
+  assert.ok(codes.includes("HIGH_HOLDER_CONCENTRATION"));
+  assert.ok(codes.includes("HOLDER_DATA_VIA_COINGECKO"));
+  assert.ok(!codes.includes("PUBLIC_RPC_HOLDERS_RATE_LIMITED"));
+  assert.ok(dd.citations.some((c) => c.provider === "CoinGecko API — Onchain" && c.sourceUrl.includes("top_holders")));
+});
+
+test("13. Keyed onchain failure falls back to public GeckoTerminal mirror, receipt names real provider", async () => {
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.includes("pro-api.coingecko.com")) {
+      return new Response("Internal Server Error", { status: 500 });
+    }
+    if (u.includes("geckoterminal.com")) {
+      return new Response(JSON.stringify({ data: [], included: [] }), { status: 200 });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+  const { coingecko } = createApp({ fetchImpl: mockFetch, apiKey: "CG-PRO-TEST", usePro: true });
+  const res = await coingecko.getSolanaTrendingPools(1);
+  assert.equal(res.receipt.provider, "CoinGecko Onchain (GeckoTerminal) API");
+  assert.ok(res.receipt.sourceUrl.includes("geckoterminal.com"));
+});
+
+test("14. Vault mode sends only the hsurr surrogate as the pro key header", async () => {
+  const seen = [];
+  const spyFetch = async (url, opts = {}) => {
+    seen.push({ url: String(url), headers: opts.headers || {} });
+    return new Response(JSON.stringify({ solana: { usd: 60 } }), { status: 200 });
+  };
+  const { coingecko } = createApp({
+    fetchImpl: spyFetch,
+    vaultMode: true,
+    vaultSurrogateProvider: async () => "hsurr:test-surrogate-value",
+  });
+  await coingecko.getMajorPrices(["solana"]);
+  assert.ok(seen[0].url.startsWith("https://pro-api.coingecko.com/api/v3/simple/price"));
+  assert.equal(seen[0].headers["x-cg-pro-api-key"], "hsurr:test-surrogate-value");
+});

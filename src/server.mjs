@@ -35,9 +35,12 @@ export function createApp({
   fetchImpl = globalThis.fetch,
   baseUrl = "http://localhost:8790",
   apiKey = process.env.COINGECKO_API_KEY || "",
+  usePro = process.env.COINGECKO_PRO === "1",
+  vaultMode = process.env.COINGECKO_VAULT === "1",
+  vaultSurrogateProvider = undefined,
   solanaRpcUrl = process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com",
 } = {}) {
-  const coingecko = new CoinGeckoClient({ fetchImpl, apiKey });
+  const coingecko = new CoinGeckoClient({ fetchImpl, apiKey, usePro, vaultMode, vaultSurrogateProvider });
   const solana = new SolanaClient({ fetchImpl, rpcUrl: solanaRpcUrl });
   const agents = new TailGuardAgents({ coingecko, solana });
   const mcpHandler = new McpServerHandler({ agents });

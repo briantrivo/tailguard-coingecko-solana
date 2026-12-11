@@ -6,7 +6,52 @@ import http from "node:http";
 dns.setDefaultResultOrder("ipv4first");
 
 const COINGECKO_BASE = "https://api.coingecko.com/api/v3";
+const COINGECKO_PRO_BASE = "https://pro-api.coingecko.com/api/v3";
 const GECKOTERMINAL_BASE = "https://api.geckoterminal.com/api/v2";
+
+// Local-operator vault mode (COINGECKO_VAULT=1): the API key lives in the
+// operator's secure vault and is injected per-request as an `hsurr:*`
+// surrogate by the local auth daemon; no key value exists in this process.
+// Judges / normal runs simply set COINGECKO_API_KEY (see .env.example).
+const VAULT_SOCKET = process.env.JARVIS_AUTHD_SOCK || "/run/hatch/auth/authd.sock";
+const VAULT_CREDENTIAL = "custom.coingecko";
+
+export function fetchVaultSurrogate({ socketPath = VAULT_SOCKET, credential = VAULT_CREDENTIAL } = {}) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify({ name: credential });
+    const req = http.request(
+      {
+        socketPath,
+        path: "/v1/credentials/surrogate",
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
+        timeout: 5_000,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            const entry = (payload.credentials || []).find((e) => e.name === "access_token");
+            const surrogate = String(entry?.surrogate || "").trim();
+            if (!surrogate.startsWith("hsurr:")) {
+              reject(new Error("vault returned a non-surrogate credential"));
+              return;
+            }
+            resolve(surrogate);
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error("vault surrogate request timed out")));
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
 
 export function ipv4HttpsFetch(url, options = {}) {
   return new Promise((resolve, reject) => {
@@ -86,15 +131,59 @@ export class CoinGeckoClient {
     fetchImpl = ipv4HttpsFetch,
     apiKey = process.env.COINGECKO_API_KEY || "",
     usePro = process.env.COINGECKO_PRO === "1",
+    vaultMode = process.env.COINGECKO_VAULT === "1",
+    vaultSurrogateProvider = fetchVaultSurrogate,
     cacheTtlMs = 60_000,
   } = {}) {
     this.fetchImpl = fetchImpl;
     this.apiKey = apiKey;
-    this.usePro = usePro;
+    this.vaultMode = Boolean(vaultMode);
+    this.vaultSurrogateProvider = vaultSurrogateProvider;
+    this._vaultSurrogate = null;
+    // Analyst/Pro keys (incl. hackathon Analyst keys) use the Pro host.
+    this.usePro = Boolean(usePro) || this.vaultMode;
     this.cacheTtlMs = cacheTtlMs;
     this.cache = new Map();
     this._gtQueue = Promise.resolve();
     this._lastGtTs = 0;
+  }
+
+  // True when CoinGecko API onchain endpoints can be used with a key
+  // (Analyst/Pro via pro-api, Demo via api.coingecko.com).
+  get hasKeyedAccess() {
+    return Boolean(this.apiKey) || this.vaultMode;
+  }
+
+  get cgBase() {
+    return this.usePro && this.hasKeyedAccess ? COINGECKO_PRO_BASE : COINGECKO_BASE;
+  }
+
+  async _cgHeaders() {
+    if (this.vaultMode) {
+      if (!this._vaultSurrogate) {
+        this._vaultSurrogate = await this.vaultSurrogateProvider();
+      }
+      return { "x-cg-pro-api-key": this._vaultSurrogate };
+    }
+    if (!this.apiKey) return {};
+    return this.usePro
+      ? { "x-cg-pro-api-key": this.apiKey }
+      : { "x-cg-demo-api-key": this.apiKey };
+  }
+
+  // Onchain data path: CoinGecko API onchain endpoints when keyed (higher
+  // rate limits + top_holders), public GeckoTerminal mirror otherwise.
+  // If the keyed CoinGecko call fails, fall back to the public mirror and
+  // let the citation receipt name the provider that actually answered.
+  async _onchainGet(gtPath, cgPath) {
+    if (this.hasKeyedAccess) {
+      try {
+        return await this._fetchJson(`${this.cgBase}${cgPath}`, await this._cgHeaders());
+      } catch {
+        // fall through to the public mirror; receipt records the real source
+      }
+    }
+    return this._fetchJson(`${GECKOTERMINAL_BASE}${gtPath}`);
   }
 
   async _paceIfPublicGt(url) {
@@ -140,6 +229,8 @@ export class CoinGeckoClient {
     const receipt = buildCitationReceipt({
       provider: url.includes("geckoterminal.com")
         ? "CoinGecko Onchain (GeckoTerminal) API"
+        : url.includes("/onchain/")
+        ? "CoinGecko API — Onchain"
         : "CoinGecko API v3",
       sourceUrl: url,
       payload,
@@ -149,43 +240,75 @@ export class CoinGeckoClient {
     return result;
   }
 
-  _cgHeaders() {
-    if (!this.apiKey) return {};
-    return this.usePro
-      ? { "x-cg-pro-api-key": this.apiKey }
-      : { "x-cg-demo-api-key": this.apiKey };
-  }
-
   async getMajorPrices(ids = ["solana", "bitcoin", "usd-coin"]) {
-    const cgBase = this.usePro ? "https://pro-api.coingecko.com/api/v3" : COINGECKO_BASE;
-    const url = `${cgBase}/simple/price?ids=${encodeURIComponent(ids.join(","))}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true`;
-    return this._fetchJson(url, this._cgHeaders());
+    const url = `${this.cgBase}/simple/price?ids=${encodeURIComponent(ids.join(","))}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true`;
+    return this._fetchJson(url, await this._cgHeaders());
   }
 
   async getTrendingSearch() {
-    const cgBase = this.usePro ? "https://pro-api.coingecko.com/api/v3" : COINGECKO_BASE;
-    const url = `${cgBase}/search/trending`;
-    return this._fetchJson(url, this._cgHeaders());
+    const url = `${this.cgBase}/search/trending`;
+    return this._fetchJson(url, await this._cgHeaders());
   }
 
   async getSolanaTrendingPools(page = 1) {
-    const url = `${GECKOTERMINAL_BASE}/networks/solana/trending_pools?include=base_token,quote_token,dex&page=${page}`;
-    return this._fetchJson(url);
+    return this._onchainGet(
+      `/networks/solana/trending_pools?include=base_token,quote_token,dex&page=${page}`,
+      `/onchain/networks/solana/trending_pools?include=base_token,quote_token,dex&page=${page}`
+    );
   }
 
   async getSolanaNewPools(page = 1) {
-    const url = `${GECKOTERMINAL_BASE}/networks/solana/new_pools?include=base_token,quote_token,dex&page=${page}`;
-    return this._fetchJson(url);
+    return this._onchainGet(
+      `/networks/solana/new_pools?include=base_token,quote_token,dex&page=${page}`,
+      `/onchain/networks/solana/new_pools?include=base_token,quote_token,dex&page=${page}`
+    );
   }
 
   async getSolanaTokenInfo(mintAddress) {
-    const url = `${GECKOTERMINAL_BASE}/networks/solana/tokens/${encodeURIComponent(mintAddress)}?include=top_pools`;
-    return this._fetchJson(url);
+    const mint = encodeURIComponent(mintAddress);
+    return this._onchainGet(
+      `/networks/solana/tokens/${mint}?include=top_pools`,
+      `/onchain/networks/solana/tokens/${mint}?include=top_pools`
+    );
   }
 
   async getSolanaTokenPools(mintAddress, page = 1) {
-    const url = `${GECKOTERMINAL_BASE}/networks/solana/tokens/${encodeURIComponent(mintAddress)}/pools?include=base_token,quote_token,dex&page=${page}`;
-    return this._fetchJson(url);
+    const mint = encodeURIComponent(mintAddress);
+    return this._onchainGet(
+      `/networks/solana/tokens/${mint}/pools?include=base_token,quote_token,dex&page=${page}`,
+      `/onchain/networks/solana/tokens/${mint}/pools?include=base_token,quote_token,dex&page=${page}`
+    );
+  }
+
+  // Holder concentration from CoinGecko Onchain top_holders (keyed access
+  // only). Returns null when keyless or when the call fails — callers must
+  // report the gap, never invent a number.
+  async getSolanaTopHolders(mintAddress) {
+    if (!this.hasKeyedAccess) return null;
+    const mint = encodeURIComponent(mintAddress);
+    const url = `${this.cgBase}/onchain/networks/solana/tokens/${mint}/top_holders`;
+    const { payload, receipt } = await this._fetchJson(url, await this._cgHeaders());
+    const data = payload?.data || {};
+    const rows = Array.isArray(data)
+      ? data
+      : data?.attributes?.holders || [];
+    const pcts = [];
+    for (const row of rows) {
+      const attrs = row?.attributes || row || {};
+      const pct = Number(attrs.percentage ?? attrs.percent ?? attrs.share_percentage);
+      if (Number.isFinite(pct)) pcts.push(pct);
+    }
+    if (pcts.length === 0) return null;
+    pcts.sort((a, b) => b - a);
+    const sum = (n) => Number(pcts.slice(0, n).reduce((acc, v) => acc + v, 0).toFixed(2));
+    return {
+      top1HolderPct: Number(pcts[0].toFixed(2)),
+      top5HoldersPct: sum(5),
+      top10HoldersPct: sum(10),
+      holdersSeen: pcts.length,
+      source: "coingecko_onchain_top_holders",
+      receipt,
+    };
   }
 }
 

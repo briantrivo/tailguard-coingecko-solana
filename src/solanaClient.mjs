@@ -4,6 +4,14 @@ import { buildCitationReceipt, ipv4HttpsFetch } from "./coingeckoClient.mjs";
 dns.setDefaultResultOrder("ipv4first");
 
 const DEFAULT_SOLANA_RPC = "https://api.mainnet-beta.solana.com";
+// Public fallback endpoints, rotated on HTTP 429 / 5xx so a single
+// rate-limited endpoint cannot blank out holder-concentration data.
+// A user-provided SOLANA_RPC_URL always stays first.
+export const PUBLIC_SOLANA_RPCS = [
+  "https://api.mainnet-beta.solana.com",
+  "https://solana-rpc.publicnode.com",
+  "https://solana.api.onfinality.io/public",
+];
 const SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
@@ -24,9 +32,13 @@ export class SolanaClient {
   constructor({
     fetchImpl = ipv4HttpsFetch,
     rpcUrl = process.env.SOLANA_RPC_URL || DEFAULT_SOLANA_RPC,
+    rpcUrls = null,
   } = {}) {
     this.fetchImpl = fetchImpl;
     this.rpcUrl = rpcUrl;
+    const configured = rpcUrls && rpcUrls.length > 0 ? rpcUrls : [rpcUrl, ...PUBLIC_SOLANA_RPCS];
+    this.rpcUrls = [...new Set(configured.filter(Boolean))];
+    this._rpcIndex = 0;
   }
 
   async rpcCall(method, params = []) {
@@ -36,36 +48,47 @@ export class SolanaClient {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     };
     const isLiveDefault = this.fetchImpl === ipv4HttpsFetch || this.fetchImpl === globalThis.fetch;
-    let res;
-    for (let attempt = 0; attempt <= 2; attempt++) {
+    let lastErr = null;
+    // Two passes over the endpoint list (starting from the last known-good
+    // one): public endpoints rate-limit getTokenLargestAccounts heavily,
+    // and a short pause + second pass materially raises the success rate.
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass > 0 && isLiveDefault) {
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+      for (let round = 0; round < this.rpcUrls.length; round++) {
+      const endpoint = this.rpcUrls[(this._rpcIndex + round) % this.rpcUrls.length];
       try {
-        res = await this.fetchImpl(this.rpcUrl, reqInit);
-        if ((res.status === 429 || res.status >= 502) && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        const res = await this.fetchImpl(endpoint, reqInit);
+        if (res.status === 429 || res.status >= 502) {
+          lastErr = new Error(`Solana RPC HTTP ${res.status} on ${method}`);
+          if (isLiveDefault) {
+            await new Promise((r) => setTimeout(r, 500 * (round + 1) + Math.floor(Math.random() * 250)));
+          }
           continue;
         }
-        break;
+        if (!res.ok) {
+          throw new Error(`Solana RPC HTTP ${res.status} on ${method}`);
+        }
+        const json = await res.json();
+        if (json.error) {
+          throw new Error(`Solana RPC ${method} error: ${json.error.message || JSON.stringify(json.error)}`);
+        }
+        this._rpcIndex = (this._rpcIndex + round) % this.rpcUrls.length;
+        const receipt = buildCitationReceipt({
+          provider: "Solana JSON-RPC",
+          sourceUrl: `${endpoint}#${method}`,
+          payload: json.result,
+        });
+        return { result: json.result, receipt };
       } catch (err) {
-        if (attempt < 2 && isLiveDefault) {
-          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
-          continue;
-        }
-        throw err;
+        lastErr = err;
+        if (!isLiveDefault) throw err;
+        // network-level failure: rotate to the next endpoint
+      }
       }
     }
-    if (!res.ok) {
-      throw new Error(`Solana RPC HTTP ${res.status} on ${method}`);
-    }
-    const json = await res.json();
-    if (json.error) {
-      throw new Error(`Solana RPC ${method} error: ${json.error.message || JSON.stringify(json.error)}`);
-    }
-    const receipt = buildCitationReceipt({
-      provider: "Solana JSON-RPC",
-      sourceUrl: `${this.rpcUrl}#${method}`,
-      payload: json.result,
-    });
-    return { result: json.result, receipt };
+    throw lastErr || new Error(`Solana RPC ${method} failed on all endpoints`);
   }
 
   async getSlot() {

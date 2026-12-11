@@ -88,6 +88,28 @@ export class TailGuardAgents {
       pools.reduce((acc, p) => acc + p.volume24hUsd, 0);
     const liquidityToFdv = fdvUsd > 0 ? totalReserveUsd / fdvUsd : 0;
 
+    // Holder concentration: Solana RPC getTokenLargestAccounts is the
+    // primary source. If every public RPC endpoint rate-limits it, fall
+    // back to CoinGecko Onchain top_holders (keyed access). If both fail,
+    // the gap is flagged by name below — never scored as zero risk.
+    let holderTop1Pct = onchainMint.top1HolderPct;
+    let holderTop10Pct = onchainMint.top10HoldersPct;
+    let holderDataSource = holderTop10Pct !== null ? "solana_rpc_largest_accounts" : null;
+    let holderReceipt = null;
+    if (holderTop10Pct === null) {
+      try {
+        const cgHolders = await this.coingecko.getSolanaTopHolders(mintAddress);
+        if (cgHolders) {
+          holderTop1Pct = cgHolders.top1HolderPct;
+          holderTop10Pct = cgHolders.top10HoldersPct;
+          holderDataSource = cgHolders.source;
+          holderReceipt = cgHolders.receipt;
+        }
+      } catch {
+        // both sources unavailable; flagged below
+      }
+    }
+
     // Deterministic, grounded risk scoring (0 = safest, 100 = highest risk)
     let riskScore = 10;
     const flags = [];
@@ -108,25 +130,32 @@ export class TailGuardAgents {
         detail: `Freeze authority is active (${onchainMint.freezeAuthority}); holder accounts can be frozen.`,
       });
     }
-    if (onchainMint.top10HoldersPct !== null && onchainMint.top10HoldersPct >= 45) {
+    if (holderTop10Pct !== null && holderTop10Pct >= 45) {
       riskScore += 22;
       flags.push({
         code: "HIGH_HOLDER_CONCENTRATION",
         severity: "HIGH",
-        detail: `Top-10 SPL accounts hold ${onchainMint.top10HoldersPct}% of supply (Top-1 holds ${onchainMint.top1HolderPct}%).`,
+        detail: `Top-10 accounts hold ${holderTop10Pct}% of supply (Top-1 holds ${holderTop1Pct}%; source: ${holderDataSource}).`,
       });
-    } else if (onchainMint.top10HoldersPct !== null && onchainMint.top10HoldersPct >= 25) {
+    } else if (holderTop10Pct !== null && holderTop10Pct >= 25) {
       riskScore += 10;
       flags.push({
         code: "MODERATE_HOLDER_CONCENTRATION",
         severity: "MEDIUM",
-        detail: `Top-10 SPL accounts hold ${onchainMint.top10HoldersPct}% of total supply.`,
+        detail: `Top-10 accounts hold ${holderTop10Pct}% of total supply (source: ${holderDataSource}).`,
       });
-    } else if (onchainMint.top10HoldersPct === null) {
+    }
+    if (holderDataSource === "coingecko_onchain_top_holders") {
+      flags.push({
+        code: "HOLDER_DATA_VIA_COINGECKO",
+        severity: "INFO",
+        detail: "Public Solana RPC rate-limited getTokenLargestAccounts on all endpoints; concentration taken from CoinGecko Onchain top_holders (upper bound: includes pool vaults and exchange wallets).",
+      });
+    } else if (holderTop10Pct === null) {
       flags.push({
         code: "PUBLIC_RPC_HOLDERS_RATE_LIMITED",
         severity: "INFO",
-        detail: "getTokenLargestAccounts was rate-limited (HTTP 429) on free public Solana RPC; set private SOLANA_RPC_URL for holder concentration breakdown.",
+        detail: "Holder concentration unavailable: getTokenLargestAccounts was rate-limited (HTTP 429) on all public Solana RPC endpoints and no CoinGecko API key is configured for top_holders. Set SOLANA_RPC_URL or COINGECKO_API_KEY for the concentration breakdown.",
       });
     }
     if (fdvUsd > 0 && liquidityToFdv < 0.02) {
@@ -160,19 +189,23 @@ export class TailGuardAgents {
 
     const symbol = tAttrs.symbol || topPool?.baseSymbol || "UNKNOWN";
     const name = tAttrs.name || symbol;
-    const citations = [tokenRes.receipt, poolsRes?.receipt, ...onchainMint.citations].filter(Boolean);
+    const citations = [tokenRes.receipt, poolsRes?.receipt, holderReceipt, ...onchainMint.citations].filter(Boolean);
 
+    const holderSourceLabel =
+      holderDataSource === "coingecko_onchain_top_holders"
+        ? "CoinGecko Onchain top holders"
+        : "Solana RPC";
     const holderSummary =
-      onchainMint.top10HoldersPct !== null
-        ? `Top-1=${onchainMint.top1HolderPct}% | Top-10=${onchainMint.top10HoldersPct}%`
-        : "Public RPC rate-limited (429) on getTokenLargestAccounts; configure SOLANA_RPC_URL for full breakdown";
+      holderTop10Pct !== null
+        ? `Top-1=${holderTop1Pct}% | Top-10=${holderTop10Pct}% (upper bound: includes DEX pool vaults and exchange wallets)`
+        : "Unavailable this run (all public RPC endpoints rate-limited; configure SOLANA_RPC_URL or COINGECKO_API_KEY)";
 
     const memo = [
       `## Token Due-Diligence Memo: ${name} (${symbol})`,
       `- **Mint:** \`${mintAddress}\` (Decimals: ${onchainMint.decimals}, Supply: ${onchainMint.totalSupplyUi.toLocaleString("en-US")})`,
       `- **Market Snapshot [CoinGecko Onchain]:** Price ${formatUsd(priceUsd)} | FDV ${formatUsd(fdvUsd)} | Reserves ${formatUsd(totalReserveUsd)} | 24h Vol ${formatUsd(volume24hUsd)}`,
       `- **Authorities [Solana RPC]:** Mint Authority=${onchainMint.mintAuthority ? "ACTIVE" : "RENOUNCED"} | Freeze Authority=${onchainMint.freezeAuthority ? "ACTIVE" : "RENOUNCED"}`,
-      `- **Concentration [Solana RPC]:** ${holderSummary}`,
+      `- **Concentration [${holderSourceLabel}]:** ${holderSummary}`,
       `- **Verdict:** **${verdict}** (Risk Score ${riskScore}/100, ${flags.length} flag(s))`,
       `- **Evidence Receipts:** ${citations.length} cryptographic SHA-256 receipts attached.`,
     ].join("\n");
@@ -198,8 +231,9 @@ export class TailGuardAgents {
         mintAuthority: onchainMint.mintAuthority,
         freezeAuthority: onchainMint.freezeAuthority,
         largestAccountsStatus: onchainMint.largestAccountsStatus,
-        top1HolderPct: onchainMint.top1HolderPct,
-        top10HoldersPct: onchainMint.top10HoldersPct,
+        top1HolderPct: holderTop1Pct,
+        top10HoldersPct: holderTop10Pct,
+        holderDataSource,
         largestAccountsSample: onchainMint.largestAccountsSample,
       },
       topPools: pools.slice(0, 5),
