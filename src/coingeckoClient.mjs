@@ -128,7 +128,7 @@ export function buildCitationReceipt({ provider, sourceUrl, payload, fetchedAt =
 
 export class CoinGeckoClient {
   constructor({
-    fetchImpl = ipv4HttpsFetch,
+    fetchImpl = globalThis.fetch ?? ipv4HttpsFetch,
     apiKey = process.env.COINGECKO_API_KEY || "",
     usePro = process.env.COINGECKO_PRO === "1",
     vaultMode = process.env.COINGECKO_VAULT === "1",
@@ -187,7 +187,8 @@ export class CoinGeckoClient {
   }
 
   async _paceIfPublicGt(url) {
-    if (this.fetchImpl !== ipv4HttpsFetch || this.apiKey || !url.includes("geckoterminal.com")) {
+    const isLive = this.fetchImpl === ipv4HttpsFetch || this.fetchImpl === globalThis.fetch;
+    if (!isLive || this.apiKey || this.vaultMode || !url.includes("geckoterminal.com")) {
       return;
     }
     const prev = this._gtQueue;

@@ -30,7 +30,7 @@ export function isValidSolanaPubkey(addr) {
 
 export class SolanaClient {
   constructor({
-    fetchImpl = ipv4HttpsFetch,
+    fetchImpl = globalThis.fetch ?? ipv4HttpsFetch,
     rpcUrl = process.env.SOLANA_RPC_URL || DEFAULT_SOLANA_RPC,
     rpcUrls = null,
   } = {}) {
